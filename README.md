@@ -6,7 +6,19 @@ report with decisions and action items, study notes with flashcards and a quiz f
 memo, highlights for a journal. A web dashboard pulls everything together: stats, one task tracker for every action
 item, an AI digest of your day or week, and a chat that answers questions about all your notes.
 
-AI Notebook is a Generative AI course project. It has three parts:
+AI Notebook is the course project of **Group 33** for **Generative AI (UCS748)** at Thapar Institute of Engineering
+& Technology, Patiala, submitted to **Dr. Charchit Chandra**.
+
+| Team member | Roll number |
+|---|---|
+| Ishank Goyal | 102497021 |
+| Kunal Singh | 102317093 |
+| Ayush | 102317104 |
+
+**Report and presentation:** [Project report (PDF)](report/Report_AI_Notebook_Project.pdf) ·
+[Presentation (PPTX)](report/PPT_AI_Notebook.pptx)
+
+The project has three parts:
 
 | Part | What it is |
 |---|---|
@@ -27,9 +39,127 @@ The test login is an admin account already filled with demo notes (lectures, mee
 entries), so the dashboard, tasks, flashcards, quiz, mind map and Ask AI can be tried straight away. Record something
 new on the phone with the same login and it shows up on the web within minutes.
 
+## Reproduce it on your own Firebase project
+
+The hosted demo above runs on our Firebase project. To run your own copy end to end, follow these steps. Values in
+CAPITALS are yours to choose.
+
+**1. Prerequisites**
+
+- Node.js 22+ and the Firebase CLI: `npm i -g firebase-tools`, then `firebase login`
+- The Google Cloud CLI (`gcloud`), signed in to the same Google account
+- An ElevenLabs API key (speech to text) and an Anthropic API key (Claude)
+- For the phone apps: Android Studio (JDK 17+) and, for iOS, Xcode 16+ with CocoaPods
+
+**2. Create the Firebase project** in the [Firebase console](https://console.firebase.google.com):
+
+- Create a project (PROJECT_ID) and switch it to the **Blaze** plan (Cloud Functions and Cloud Tasks need it).
+- **Authentication:** enable the Email/Password sign-in method.
+- **Firestore Database:** create a database (production mode; clients never read it directly).
+- **Storage:** create the default bucket.
+
+**3. Point this repository at your project**
+
+```bash
+firebase use --add PROJECT_ID
+```
+
+```bash
+firebase hosting:sites:create SITE_ID && firebase target:apply hosting admin SITE_ID
+```
+
+Then replace `team-akshay-sharma` and `ai-notebook-hs` in `.firebaserc` with PROJECT_ID and SITE_ID if the
+commands above did not already.
+
+**4. Add the API keys as secrets** (each command asks for the value; `ELEVENLABS_WEBHOOK_SECRET` and
+`OPENAI_API_KEY` can be any placeholder text if you do not use them):
+
+```bash
+firebase functions:secrets:set ANTHROPIC_API_KEY
+```
+
+```bash
+firebase functions:secrets:set ELEVENLABS_API_KEY
+```
+
+```bash
+firebase functions:secrets:set ELEVENLABS_WEBHOOK_SECRET
+```
+
+```bash
+firebase functions:secrets:set OPENAI_API_KEY
+```
+
+**5. Let the functions sign upload links and queue tasks** (PROJECT_NUMBER is on the project settings page):
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding PROJECT_NUMBER-compute@developer.gserviceaccount.com --member=serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com --role=roles/iam.serviceAccountTokenCreator --project PROJECT_ID
+```
+
+```bash
+gcloud projects add-iam-policy-binding PROJECT_ID --member=serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com --role=roles/cloudtasks.enqueuer
+```
+
+**6. Register the apps and download their config files** (none of these files are committed):
+
+```bash
+firebase apps:create web "AI Notebook Web"
+```
+
+```bash
+firebase apps:create android "AI Notebook" --package-name com.humblesolutions.ainotetaker
+```
+
+```bash
+firebase apps:create ios "AI Notebook" --bundle-id com.humblesolutions.ainotetaker
+```
+
+- `firebase apps:sdkconfig WEB WEB_APP_ID`: copy the values into `admin/.env.local` (start from `admin/.env.example`).
+- `firebase apps:sdkconfig ANDROID ANDROID_APP_ID -o mobile/composeApp/google-services.json`
+- `firebase apps:sdkconfig IOS IOS_APP_ID -o mobile/iosApp/iosApp/GoogleService-Info.plist`
+
+The app IDs are printed by the `apps:create` commands (or `firebase apps:list`).
+
+**7. Deploy the backend and the web app**
+
+```bash
+cd functions && npm install && cd ..
+```
+
+```bash
+cd admin && npm install && npm run build && cd ..
+```
+
+```bash
+firebase deploy --only functions:ainotetaker,hosting:admin
+```
+
+The web app is now at `https://SITE_ID.web.app`, and the API at
+`https://us-central1-PROJECT_ID.cloudfunctions.net/ntApi`.
+
+**8. Create a login.** Self sign-up is off, so logins are made with a service account key (Firebase console,
+Project settings, Service accounts, Generate new private key; keep the file out of the repository). The script asks
+for the password in a hidden prompt:
+
+```bash
+cd functions && node scripts/add-user.mjs --key /path/to/service-account.json --email you@example.com --name "Your Name" --role admin
+```
+
+Use `--role member` for people who should only see their own notes, `--deactivate` to turn a login off and
+`--reset-password` to set a new password.
+
+**9. Point the phone apps at your API**
+
+- Android: build with `./gradlew -PapiBaseUrl=https://us-central1-PROJECT_ID.cloudfunctions.net/ntApi :composeApp:assembleDebug`.
+- iOS: set `API_BASE_URL` in `mobile/iosApp/Configuration/Config.xcconfig` to the same address.
+
+Then record a short note on the phone, choose a note type (try **Lecture**), and open it on the web app a few minutes
+later.
+
 ## Contents
 
 - [Try it](#try-it)
+- [Reproduce it on your own Firebase project](#reproduce-it-on-your-own-firebase-project)
 - [What it does](#what-it-does)
 - [Where the Generative AI is](#where-the-generative-ai-is)
 - [Architecture](#architecture)
@@ -38,7 +168,7 @@ new on the phone with the same login and it shows up on the web within minutes.
 - [Repository layout](#repository-layout)
 - [Data model](#data-model)
 - [HTTP API](#http-api)
-- [Setup](#setup)
+- [Running and testing](#running-and-testing)
 - [Using the app](#using-the-app)
 - [Limitations and next steps](#limitations-and-next-steps)
 - [Credits](#credits)
@@ -320,69 +450,20 @@ origin through a Hosting rewrite). Every request sends `Authorization: Bearer <F
 Refusals come back as `{ "error": "<key>", "code": "<key>" }` with an HTTP status, for example
 `recordings.err.notFound`.
 
-## Setup
+## Running and testing
 
-### Prerequisites
-
-- Node.js 22 or newer, the Firebase CLI (`npm i -g firebase-tools`), signed in with access to the Firebase project
-- Android: Android Studio (JDK 17+ and Android SDK)
-- iOS: Xcode 16+ and CocoaPods
-- Secrets already set in the Firebase project: `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ELEVENLABS_WEBHOOK_SECRET`,
-  `OPENAI_API_KEY` (set any with `firebase functions:secrets:set NAME`)
-
-### Config files (never committed)
-
-| File | How to get it |
-|---|---|
-| `admin/.env.local` | copy `admin/.env.example`, fill in from `firebase apps:sdkconfig WEB 1:349120621558:web:dc738c967ec4bb44a8b5d7` |
-| `mobile/composeApp/google-services.json` | `firebase apps:sdkconfig ANDROID 1:349120621558:android:a57dfe0ee2840479a8b5d7 -o mobile/composeApp/google-services.json` |
-| `mobile/iosApp/iosApp/GoogleService-Info.plist` | `firebase apps:sdkconfig IOS 1:349120621558:ios:83536f44835d55b5a8b5d7 -o mobile/iosApp/iosApp/GoogleService-Info.plist` |
-
-Add `--project team-akshay-sharma` to each command.
-
-### Deploy the backend and admin panel
-
-```bash
-cd functions && npm install && cd ..
-```
-
-```bash
-cd admin && npm install && npm run build && cd ..
-```
-
-```bash
-firebase deploy --only functions:ainotetaker,hosting:admin --project team-akshay-sharma
-```
-
-The admin panel is then live at https://ai-notebook-hs.web.app.
-
-### Create a login
-
-Self sign-up is off. Create logins with a Firebase service account key (download it from Firebase console, Project
-settings, Service accounts; keep it out of the repo). The script asks for the password in a hidden prompt.
-
-```bash
-cd functions && node scripts/add-user.mjs --key /path/to/service-account.json --email you@example.com --name "Your Name" --role admin
-```
-
-Use `--role member` for people who should only see their own meetings, `--deactivate` to turn a login off and
-`--reset-password` to set a new password.
-
-### Run the apps
+Once the project is set up (see [Reproduce it on your own Firebase project](#reproduce-it-on-your-own-firebase-project)):
 
 - **Android:** `cd mobile && ./gradlew :composeApp:installDebug` with a phone connected, or open `mobile/` in Android
   Studio and Run.
-- **iOS:** `cd mobile && ./gradlew :shared:generateDummyFramework`, then
-  `cd iosApp && pod install` (run `export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8` first), open `iosApp.xcworkspace` in
-  Xcode, pick a simulator or phone, Run.
-- **Admin panel locally:** `cd admin && npm run dev`, then open http://localhost:5173. A dev proxy sends `/api` to the
-  deployed `ntApi`.
-
-### Tests
-
-```bash
-cd functions && npm test
-```
+- **iOS:** `cd mobile && ./gradlew :shared:generateDummyFramework`, then `cd iosApp && pod install` (run
+  `export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8` first), open `iosApp.xcworkspace` in Xcode, pick a simulator or phone,
+  Run.
+- **Web app locally:** `cd admin && npm install && npm run dev`, then open http://localhost:5173. A dev proxy sends
+  `/api` to the deployed `ntApi` function of the project in `admin/.env.local`.
+- **Backend tests:** `cd functions && npm install && npm test` (unit tests, no cloud access needed).
+- **Builds:** `cd functions && npm run build`, `cd admin && npm run build && npm run lint`,
+  `cd mobile && ./gradlew :composeApp:assembleDebug`.
 
 ## Using the app
 
@@ -391,7 +472,7 @@ cd functions && npm test
    record button.
 3. Lock the phone and carry on. Pause or stop from the app, the notification (Android) or the Live Activity (iOS).
 4. Tap Stop. The note uploads and moves to **Processing**; the screens refresh every few seconds.
-5. As soon as it is ready it shows **Ready**. Open it in the **Meetings** tab for the report.
+5. As soon as it is ready it shows **Ready**. Open it in the **Notes** tab for the report.
 6. Sign in to the web app with the same login:
    - **Dashboard** for the week at a glance and the AI digest.
    - **Notes**, open the note: report, transcript, mind map, talk time; for a lecture, study notes, flashcards and the

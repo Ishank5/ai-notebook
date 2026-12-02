@@ -7,7 +7,7 @@ Kotlin Multiplatform: native UI on each platform, shared Kotlin logic.
   Open `iosApp/iosApp.xcworkspace`, not the `.xcodeproj`.
 - `shared/`: recording queue (SQLDelight), chunked upload logic, planned length rules, models, strings.
 
-Sign-in is Firebase Auth (project `team-akshay-sharma`); everything else goes to the `ntApi` Cloud Function
+Sign-in is Firebase Auth; everything else goes to the `ntApi` Cloud Function
 with the Firebase ID token. See the README at the repository root.
 
 ## API address
